@@ -27,13 +27,35 @@ jobs:
     permissions:
       id-token: write
       contents: read
+    # Untrusted input is passed only through env:, never interpolated into run:
+    env:
+      TAG_INPUT: ${{ github.event.release.tag_name || inputs.tag }}
+      REPO: ${{ github.repository }}
     steps:
+      - name: Resolve and validate tag
+        id: ref
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="$TAG_INPUT"
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::refusing to publish non-version tag: ${tag}"
+            exit 1
+          fi
+          # Must name an existing tag on this repo, never a branch.
+          if ! git ls-remote --exit-code --tags "https://github.com/${REPO}" "refs/tags/${tag}" >/dev/null; then
+            echo "::error::no such tag on ${REPO}: ${tag}"
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.release.tag_name || inputs.tag }}
+          ref: refs/tags/${{ steps.ref.outputs.tag }}
       - name: Verify tag matches __about__.py version
+        shell: bash
         run: |
-          tag="${{ github.event.release.tag_name || inputs.tag }}"
+          set -euo pipefail
+          tag="${{ steps.ref.outputs.tag }}"
           ver="$(python -c "import re,pathlib; print(re.search(r\"__version__\s*=\s*'([^']+)'\", pathlib.Path('src/ambivalent/__about__.py').read_text()).group(1))")"
           echo "tag=$tag version=$ver"
           test "${tag#v}" = "$ver"
